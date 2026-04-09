@@ -1,0 +1,555 @@
+-- =============================================================================
+-- CAIRN (Combat AI: Refined & Nuanced)
+--
+-- Entry point. Loads all submodules, registers MWSE events, builds the root
+-- domain plus three sub-domains, and mounts them into slots based on the
+-- current MCM toggles.
+--
+-- The interesting bit is reconfigureSlots(): it's called once at init, again
+-- on every load, and again whenever the MCM page closes. It clears each slot
+-- and re-mounts only the ones the user has enabled. Slot toggles take effect
+-- on the next planner tick — no save/reload needed.
+--
+-- File layout:
+--   config.lua             MCM defaults, slot ID constants
+--   data.lua               static spell tables, runtime spell registry
+--   helpers.lua            equipStone, fireRangedSpell, dbg
+--   runtime.lua            shared player/registry container
+--   context.lua            CairnContext class
+--   operators.lua          all primitive task operators
+--   stealth.lua            detectSneak handler (stays procedural)
+--   domains/root.lua       root selector with 3 slots + frozen + idle tidy
+--   domains/flee_override.lua    SLOT_FLEE_OVERRIDE
+--   domains/search_reengage.lua  SLOT_SEARCH_REENGAGE
+--   domains/sessionless.lua      SLOT_SESSIONLESS
+--   main.lua               (this file)
+-- =============================================================================
+
+local htn          = require("sb_htn.interop")
+local Planner      = htn.Planners.Planner
+
+local cfg            = require("CAIRN.config")
+local config         = cfg.config
+local data           = require("CAIRN.data")
+local helpers        = require("CAIRN.helpers")
+local runtime        = require("CAIRN.runtime")
+local CairnContext = require("CAIRN.context")
+local stealth        = require("CAIRN.stealth")
+local reactionRules  = require("CAIRN.reaction_rules")
+local scoringRules   = require("CAIRN.spell_scoring_rules")
+
+-- Sub-domain factories
+local buildRoot           = require("CAIRN.domains.root")
+local buildHeal           = require("CAIRN.domains.heal")
+local buildFleeOverride   = require("CAIRN.domains.flee_override")
+local buildSearchReengage = require("CAIRN.domains.search_reengage")
+local buildSessionless    = require("CAIRN.domains.sessionless")
+local buildRangedStance   = require("CAIRN.domains.ranged_stance")
+
+local log = mwse.Logger.new{ modName = "CAIRN", moduleName = "main", level = config.logLevel }
+
+-- =============================================================================
+-- AI STATE TABLES
+-- BEH_NAME: tes3.aiBehaviorState — https://mwse.github.io/MWSE/references/ai-behavior-states/
+--   Values 1 and 5 are not in the official reference but appear in combat logs.
+--   1 is tentatively "pursue" (observed during active chase with LOS).
+--   5 is tentatively "search" (behaviourState == 5 in search_reengage.lua fires when the actor loses the player).
+-- ACT_NAME: tes3combatSession.selectedAction — https://mwse.github.io/MWSE/types/tes3combatSession/#selectedaction
+--   All values are official.
+-- =============================================================================
+
+local BEH_NAME = {
+    [-1] = "frozen",  -- official: no decision yet; observed when control spells fire
+    [0]  = "hello",   -- official
+    [1]  = "pursue",  -- not in reference; tentative — observed during active chase with LOS
+    [2]  = "idle",    -- official
+    [3]  = "attack",  -- official: active melee/ranged combat
+    [4]  = "avoid",   -- official: meaning unclear; not yet observed in logs
+    [5]  = "search",  -- not in reference; tentative — seen when player is lost
+    [6]  = "flee",    -- official
+    [8]  = "walk",    -- official: setAITravel forces this state, kills the combat session
+    [12] = "greet",   -- official
+    [16] = "?",       -- observed when in combat but target not yet detected (pre-pursue?)
+}
+
+local ACT_NAME = {
+    [0]  = "undecided",  -- official
+    [1]  = "melee",      -- official: use melee weapon
+    [2]  = "marksman",   -- official: use marksman weapon
+    [3]  = "h2h",        -- official: use hand-to-hand attacks. should be used by NPCs with no weapons equipped
+    [4]  = "touch-spell",-- official: use on-touch offensive spell
+    [5]  = "target-spell",-- official: use on-target offensive spell
+    [6]  = "summon",     -- official: use summon spell
+    [7]  = "flee",       -- official
+    [8]  = "empower",    -- official: cast empowering spell (e.g. Ancestor Guardian)
+    [9]  = "alchemy",    -- official: use alchemy item
+    [10] = "enchanted",  -- official: use enchanted item
+}
+
+local function behStr(v) return string.format("%d(%s)", v, BEH_NAME[v] or "?") end
+local function actStr(v) return string.format("%d(%s)", v, ACT_NAME[v] or "?") end
+
+-- =============================================================================
+-- HTN STATE
+-- =============================================================================
+
+local rootDomain      ---@type table  -- sb_htn Domain (untyped external library)
+local sharedPlanner   ---@type table  -- sb_htn Planner (untyped external library)
+local subDomains = {} -- slotId -> built sub-domain (rebuilt on init only)
+
+local timerHandle ---@type mwseTimer?
+
+-- =============================================================================
+-- SLOT MANAGEMENT
+-- Mount/unmount sub-domains based on the current MCM toggles. Cheap enough
+-- to call on every MCM close — it just walks 3 slot IDs.
+-- =============================================================================
+
+local function mountSlot(slotId, subDomain)
+    rootDomain:ClearSlot(slotId)  ---@diagnostic disable-line: undefined-field
+    rootDomain:TrySetSlotDomain(slotId, subDomain)  ---@diagnostic disable-line: undefined-field
+end
+
+local function reconfigureSlots()
+    if not rootDomain then return end
+
+    if config.healPotion then
+        mountSlot(cfg.SLOT_HEAL, subDomains[cfg.SLOT_HEAL])
+    else
+        rootDomain:ClearSlot(cfg.SLOT_HEAL) ---@diagnostic disable-line: undefined-field
+    end
+
+    if config.fleeOverride then
+        mountSlot(cfg.SLOT_FLEE_OVERRIDE, subDomains[cfg.SLOT_FLEE_OVERRIDE])
+    else
+        rootDomain:ClearSlot(cfg.SLOT_FLEE_OVERRIDE) ---@diagnostic disable-line: undefined-field
+    end
+
+    if config.searchReengage then
+        mountSlot(cfg.SLOT_SEARCH_REENGAGE, subDomains[cfg.SLOT_SEARCH_REENGAGE])
+    else
+        rootDomain:ClearSlot(cfg.SLOT_SEARCH_REENGAGE) ---@diagnostic disable-line: undefined-field
+    end
+
+    if config.sessionless then
+        mountSlot(cfg.SLOT_SESSIONLESS, subDomains[cfg.SLOT_SESSIONLESS])
+    else
+        rootDomain:ClearSlot(cfg.SLOT_SESSIONLESS) ---@diagnostic disable-line: undefined-field
+    end
+
+    if config.smartMages then
+        mountSlot(cfg.SLOT_RANGED_STANCE, subDomains[cfg.SLOT_RANGED_STANCE])
+    else
+        rootDomain:ClearSlot(cfg.SLOT_RANGED_STANCE) ---@diagnostic disable-line: undefined-field
+    end
+
+    mwse.log("[CAIRN] Slots reconfigured: heal=%s flee=%s search=%s sessionless=%s smartMages=%s",
+        tostring(config.healPotion), tostring(config.fleeOverride),
+        tostring(config.searchReengage), tostring(config.sessionless), tostring(config.smartMages))
+end
+
+-- =============================================================================
+-- COMBAT TICK
+-- =============================================================================
+
+local function runCombatTick()
+    for ref, enemy in pairs(runtime.activeEnemies) do
+        local ctx = enemy.htnContext
+
+        if not (ctx and ctx.mobile and ctx.mobile.reference) then
+            runtime.activeEnemies[ref] = nil
+        else
+            local ok = ctx:Refresh(runtime.player, runtime.playerPos)
+            if ok then
+                sharedPlanner:Tick(rootDomain, ctx) ---@diagnostic disable-line: undefined-field
+
+                log:debug("[%7.2fs] %-20s  beh=%-12s act=%-16s  hp=%3d%%  fat=%3d%%%s  fight=%3d  flee=%3d/%3d  det=%-5s los=%-5s  HTN:%s",
+                    os.clock(),
+                    enemy.actorObj.name,
+                    behStr(ctx.behaviourState), actStr(ctx.selectedAction),
+                    math.floor(ctx.healthNorm * 100),
+                    math.floor(ctx.fatigueNorm * 100),
+                    ctx.isKnockedDown and "(KO)" or "    ",
+                    ctx.fightValue, ctx.fleeValue, ctx.fleeLimit,
+                    tostring(ctx.playerDetected), tostring(ctx.hasLineOfSight),
+                    ctx.lastStatus or "?"
+                )
+                log:debug("  pdist=%-6.0f  spell=%-24s  wpn=%-20s  item=%s",
+                    ctx.playerDistance,
+                    ctx.selectedSpellName,
+                    ctx.selectedWeaponName,
+                    ctx.selectedItemName
+                )
+
+                if config.htnDbg then
+                    local cur = ctx.PlannerState.CurrentTask
+                    tes3.messageBox("%s: %s [%s]",
+                        enemy.actorObj.name,
+                        ctx.lastStatus or "?",
+                        cur and cur.Name or "<no task>")
+                end
+
+                if config.m4 then
+                    tes3.messageBox(
+                        "%s %s(%s) fl %d/%d  fg %d  Beh = %s  SA = %s  %s",
+                        ref, ctx.lastStatus or "", ctx.counter > 0 and ctx.counter or "",
+                        enemy.mobile.flee, enemy.fleeLimit, enemy.mobile.fight,
+                        ctx.behaviourState, ctx.selectedAction,
+                        enemy.mobile.isPlayerDetected and "" or "No detect"
+                    )
+                end
+            end
+        end
+    end
+
+    if table.size(runtime.activeEnemies) == 0 then
+        if timerHandle then timerHandle:cancel() end
+        timerHandle = nil
+        if config.m4 then tes3.messageBox("The battle is over!") end
+    end
+end
+
+-- =============================================================================
+-- EVENT: combatStarted
+-- =============================================================================
+
+local function onCombatStarted(e)
+    local mobile = e.actor
+    local ref    = mobile.reference
+
+    if e.target ~= runtime.mobilePlayer then return end
+    if runtime.activeEnemies[ref] then return end
+    if not mobile.combatSession then return end
+
+    local actorObj   = mobile.object
+    local attackType = (mobile.actorType == 1 or actorObj.biped) and 1
+                    or (not actorObj.usesEquipment and 3)
+
+    local ctx = CairnContext:new() ---@diagnostic disable-line: undefined-field
+    ctx.ref          = ref
+    ctx.mobile       = mobile
+    ctx.actionData   = mobile.actionData
+    ctx.actorObj     = actorObj
+    ctx.attackType   = attackType
+    ctx.fleeLimit    = math.max(70 + actorObj.level * 5, 100)
+    ctx.rangedSpells = data.monsterSpells[actorObj.baseObject.id]
+    ctx:Init()
+
+    runtime.activeEnemies[ref] = {
+        mobile     = mobile,
+        actorObj   = actorObj,
+        fleeLimit  = ctx.fleeLimit,
+        htnContext = ctx,
+    }
+
+    -- Smart Mages: build offensive spell list, set initial ranged combat distance.
+    -- The distance is then managed dynamically each tick by the ranged_stance HTN domain.
+    if config.smartMages then
+        local offSpells = helpers.buildOffensiveSpellList(actorObj)
+        ctx.offensiveSpells = #offSpells > 0 and offSpells or nil
+        local targetCount = 0
+        for _, entry in ipairs(offSpells) do
+            if entry.action == 5 then targetCount = targetCount + 1 end
+        end
+        if targetCount > 0 then
+            mobile.combatSession.distance = config.rangedEngagementDistance
+            log:debug("[combatStarted] %s: %d offensive spells (%d target-range), set combat distance to %d",
+                actorObj.name, #offSpells, targetCount, config.rangedEngagementDistance)
+        elseif #offSpells > 0 then
+            log:debug("[combatStarted] %s: %d offensive spells (touch-range only)",
+                actorObj.name, #offSpells)
+        end
+    end
+
+    local spellNames = {}
+    for _, spell in pairs(actorObj.spells) do
+        spellNames[#spellNames + 1] = spell.name
+    end
+    log:debug("[combatStarted] %-20s  type=%-8s  fleeLimit=%d  rangedSpells=%-5s  spells(%d): %s",
+        actorObj.name,
+        attackType == 1 and "biped" or "creature",
+        ctx.fleeLimit,
+        tostring(ctx.rangedSpells ~= nil),
+        #spellNames,
+        #spellNames > 0 and table.concat(spellNames, " | ") or "none"
+    )
+
+    timer.delayOneFrame(function()
+        if runtime.activeEnemies[ref] then
+            runtime.activeEnemies[ref].htnContext.combatActive = true
+        end
+    end)
+
+    if config.m4 then
+        tes3.messageBox("%s joined the battle! Enemies = %s",
+            actorObj.name, table.size(runtime.activeEnemies))
+    end
+
+    if not timerHandle then
+        timerHandle = timer.start { duration = 1, iterations = -1, callback = runCombatTick }
+    end
+end
+
+event.register("combatStarted", onCombatStarted)
+
+-- =============================================================================
+-- EVENT: determinedAction
+-- Intercepts the engine's action choice for any tracked enemy and applies
+-- three overrides:
+--   1. Flee suppression: prevent flee when health and flee stat are reasonable.
+--   2. Summon without detection: cast summon spells even when the player is not
+--      detected (summons are self-targeted and need no LOS). Guards against
+--      spam by skipping if the summon is already active.
+--   3. Bound-weapon de-spam: if the engine picks an empower spell that is
+--      already active, switch to another castable spell instead. Falls back to
+--      melee if no alternative is available.
+-- =============================================================================
+
+--- Recursively applies a matched rule then follows its `next` chain if defined.
+local function applyRuleChain(rule, e, ctx)
+    rule.apply(e, ctx)
+    if rule.next then
+        local nextRule = reactionRules._index[rule.next]
+        if nextRule and nextRule.match(e, ctx) then
+            applyRuleChain(nextRule, e, ctx)
+        end
+    end
+end
+
+local function onDeterminedAction(e)
+    local session = e.session
+    local enemy   = runtime.activeEnemies[session.mobile.reference]
+    if not enemy then return end
+    local ctx    = enemy.htnContext
+    local action = session.selectedAction
+
+    local branch = reactionRules[action]
+    if branch then
+        for _, rule in ipairs(branch) do
+            if rule.match(e, ctx) then
+                applyRuleChain(rule, e, ctx)
+                return
+            end
+        end
+        return  -- branch handled this action (even if no rule matched); skip fallback
+    end
+
+    -- No branch: non-combat actions (melee, h2h, marksman, alchemy, enchanted).
+    -- Reset all loop counters so the next cycle starts clean.
+    ctx.summonTicks  = 0
+    ctx.empowerTicks = 0
+    ctx.empowerSpell = nil
+end
+
+event.register("determinedAction", onDeterminedAction)
+
+-- =============================================================================
+-- EVENTS: detectSneak, mobileDeactivated
+-- =============================================================================
+
+event.register("detectSneak", stealth.onDetectSneak)
+
+event.register("mobileDeactivated", function(e)
+    runtime.activeEnemies[e.reference] = nil
+end)
+
+-- =============================================================================
+-- EVENT: loaded
+-- =============================================================================
+
+event.register("loaded", function()
+    runtime.player        = tes3.player
+    runtime.mobilePlayer  = tes3.mobilePlayer
+    runtime.playerPos     = tes3.player.position
+    runtime.activeEnemies = {}
+    tes3.findGMST("fAIRangeMeleeWeaponMult").value = config.gmst
+    -- Re-mount slots in case the player changed MCM toggles in the main menu
+    reconfigureSlots()
+end)
+
+-- =============================================================================
+-- EVENT: modConfigReady
+-- =============================================================================
+
+event.register("modConfigReady", function()
+    local template = mwse.mcm.createTemplate("CAIRN")
+    template:register()
+
+    -- Custom onClose: save config AND re-mount slots based on new toggle values.
+    -- We don't use template:saveOnClose() because it overwrites onClose entirely;
+    -- we want both behaviors so we set onClose ourselves.
+    template.onClose = function()
+        mwse.saveConfig("CAIRN", config)
+        reconfigureSlots()
+    end
+
+    local makeVar = mwse.mcm.createTableVariable
+
+    -- ---------- Combat behavior page ----------
+    local combatPage = template:createSideBarPage{ label = "Combat" }
+    combatPage.sidebar:createInfo{
+        text = "These toggles mount or unmount entire HTN sub-domains. " ..
+               "Changes take effect on the next planner tick — no save/reload required."
+    }
+
+    combatPage:createYesNoButton {
+        label    = "Mount: Drink healing potion when low health",
+        variable = makeVar { id = "healPotion", table = config },
+    }
+    combatPage:createPercentageSlider {
+        label    = "Heal threshold (drink potion below this %% of max health)",
+        variable = makeVar { id = "healThreshold", table = config },
+    }
+    combatPage:createYesNoButton {
+        label    = "Mount: Override flee → stones / charge",
+        variable = makeVar { id = "fleeOverride", table = config },
+    }
+    combatPage:createYesNoButton {
+        label    = "Mount: Re-engage from search/flee state",
+        variable = makeVar { id = "searchReengage", table = config },
+    }
+    combatPage:createYesNoButton {
+        label    = "Mount: Force re-engage when no combat session",
+        variable = makeVar { id = "sessionless", table = config },
+    }
+    combatPage:createYesNoButton {
+        label    = "Smart Mages: ranged stance, empower de-spam, magicka fallback",
+        variable = makeVar { id = "smartMages", table = config },
+    }
+
+    combatPage:createYesNoButton {
+        label    = "More frequent enemy attacks",
+        variable = makeVar { id = "atak", table = config },
+        restartRequired = true,
+    }
+    combatPage:createSlider {
+        label    = "Seconds before enemies switch to throwing stones",
+        min = 0, max = 10, step = 1, jump = 1,
+        variable = makeVar { id = "AIsec", table = config },
+    }
+    combatPage:createSlider {
+        label    = "Stone damage",
+        min = 1, max = 10, step = 1, jump = 1,
+        variable = makeVar { id = "stdmg", table = config },
+        restartRequired = true,
+    }
+    combatPage:createSlider {
+        label    = "Range weapon priority (vanilla 5, default 70)",
+        min = 0, max = 100, step = 1, jump = 5,
+        variable = makeVar { id = "gmst", table = config },
+    }
+
+    -- ---------- Stealth page ----------
+    local stealthPage = template:createSideBarPage{ label = "Stealth" }
+    stealthPage:createYesNoButton {
+        label    = "Enable advanced stealth module",
+        variable = makeVar { id = "stels", table = config },
+    }
+    stealthPage:createSlider {
+        label    = "Stealth difficulty",
+        min = 100, max = 400, step = 10, jump = 50,
+        variable = makeVar { id = "vis", table = config },
+    }
+
+    -- ---------- Debug page ----------
+    local debugPage = template:createSideBarPage{ label = "Debug" }
+    debugPage.sidebar:createInfo{
+        text = "Log level controls what gets written to MWSE.log.\n\n" ..
+               "DEBUG: logs AI state every combat tick — beh(aviour state), act(ion), " ..
+               "hp, fight, flee, line-of-sight, and the HTN decision. Useful for " ..
+               "understanding the engine's combat state machine.\n\n" ..
+               "TRACE: maximum verbosity."
+    }
+    debugPage:createLogLevelOptions{
+        logger   = "CAIRN",
+        variable = makeVar { id = "logLevel", table = config },
+    }
+    debugPage:createYesNoButton {
+        label    = "Show combat debug messages (on-screen)",
+        variable = makeVar { id = "m4", table = config },
+    }
+    debugPage:createYesNoButton {
+        label    = "Show stealth debug messages (on-screen)",
+        variable = makeVar { id = "m11", table = config },
+    }
+    debugPage:createYesNoButton {
+        label    = "Show HTN plan debug (on-screen)",
+        variable = makeVar { id = "htnDbg", table = config },
+    }
+end)
+
+-- =============================================================================
+-- EVENT: initialized
+-- =============================================================================
+
+event.register("initialized", function()
+    -- Throwing stone weapon
+
+    data.stone = tes3.getObject("4nm_stone") or tes3.createObject {
+        objectType      = tes3.objectType.weapon,
+        id              = "4nm_stone",
+        name            = "Stone",
+        type            = 11,
+        mesh            = "w\\stone.nif",
+        icon            = "w\\stone.tga",
+        weight          = 1,
+        value           = 0,
+        maxCondition    = 100,
+        enchantCapacity = 0,
+        reach           = 1,
+        speed           = 1,
+        chopMin  = 0, chopMax  = 5,
+        slashMin = 0, slashMax = 5,
+        thrustMin= 0, thrustMax= 5,
+    }
+    data.stone.chopMax = config.stdmg
+
+    -- Projectile alchemy objects
+    for _, spellDef in ipairs(data.spellDefs) do
+        local alch = tes3.createObject {
+            objectType = tes3.objectType.alchemy,
+            id         = "4_" .. spellDef.n,
+            name       = "4_" .. spellDef.n,
+            icon       = "s\\b_tx_s_sun_dmg.dds",
+        } ---@cast alch tes3alchemy
+        alch.sourceless = true
+        for i, effect in ipairs(spellDef) do
+            alch.effects[i].rangeType = effect[1]
+            alch.effects[i].id        = effect[2]
+            alch.effects[i].min       = effect[3]
+            alch.effects[i].max       = effect[4]
+            alch.effects[i].radius    = effect[5]
+            alch.effects[i].duration  = effect[6]
+        end
+        data.spells[spellDef.n] = alch
+    end
+
+    -- AI tuning GMSTs
+    tes3.findGMST("fAIFleeFleeMult").value           = 0
+    tes3.findGMST("fAIFleeHealthMult").value         = 88.888
+    tes3.findGMST("fFleeDistance").value             = 5000
+    tes3.findGMST("iAutoSpellTimesCanCast").value    = 5
+    tes3.findGMST("iAutoSpellConjurationMax").value  = 3
+    tes3.findGMST("iAutoSpellDestructionMax").value  = 15
+    tes3.findGMST("fMagicCreatureCastDelay").value   = 0
+    if config.atak then
+        tes3.findGMST("fCombatDelayCreature").value = -0.4
+        tes3.findGMST("fCombatDelayNPC").value      = -0.4
+    end
+
+    -- Build the root domain (with empty slots) and the three sub-domains.
+    -- Each is built exactly once and then reused across every enemy and tick.
+    rootDomain    = buildRoot(CairnContext)
+    sharedPlanner = Planner:new() ---@diagnostic disable-line: undefined-field
+
+    subDomains[cfg.SLOT_HEAL]            = buildHeal(CairnContext)
+    subDomains[cfg.SLOT_FLEE_OVERRIDE]   = buildFleeOverride(CairnContext)
+    subDomains[cfg.SLOT_SEARCH_REENGAGE] = buildSearchReengage(CairnContext)
+    subDomains[cfg.SLOT_SESSIONLESS]     = buildSessionless(CairnContext)
+    subDomains[cfg.SLOT_RANGED_STANCE]   = buildRangedStance(CairnContext)
+
+    reconfigureSlots()
+    helpers.setScoringRules(scoringRules)
+
+    mwse.log("[CAIRN] Initialized. Root domain + 5 sub-domains built.")
+end)
