@@ -22,6 +22,7 @@
 
 local htn                = require("sb_htn.interop")
 local operators          = require("VAIN.operators")
+local config             = require("VAIN.config").config
 local appendStoneActions = require("VAIN.domains.stone_throw")
 
 ---@param ContextClass table
@@ -61,9 +62,10 @@ local function build(ContextClass)
 
         -- Search/flee, biped, no ranged weapon, LoS -> stone throw (no delay)
         b:Sequence("Search -> stones (multi-step)")
-            b:Condition("No ranged weapon", function(ctx) return not ctx.hasRangedWeapon end)
-            b:Condition("Is biped",         function(ctx) return ctx.attackType == 1 end)
-            b:Condition("Detected & LoS",   function(ctx) return ctx.hasLineOfSight end)
+            b:Condition("Stone throwing on", function(ctx) return config.stoneThrowing end)
+            b:Condition("No ranged weapon",  function(ctx) return not ctx.hasRangedWeapon end)
+            b:Condition("Is biped",          function(ctx) return ctx.attackType == 1 end)
+            b:Condition("Detected & LoS",    function(ctx) return ctx.hasLineOfSight end)
             appendStoneActions(b)
         b:End()
 

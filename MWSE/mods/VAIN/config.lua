@@ -20,8 +20,9 @@ M.config = mwse.loadConfig("VAIN", {
     atak  = false,  -- More frequent enemy attacks (combat delay GMSTs)
     m4    = false,  -- Debug messages (combat)
     gmst  = 70,     -- Range weapon priority (vanilla: 5)
-    AIsec = 2,      -- Seconds before enemy switches to throwing stones
-    stdmg = 5,      -- Stone throw damage
+    stoneThrowing = true,  -- Bipeds without a ranged weapon throw stones
+    AIsec = 2,             -- Seconds before enemy switches to throwing stones
+    stdmg = 5,             -- Stone throw damage
 
     -- HTN slot toggles. Each one mounts/unmounts an entire sub-domain at runtime.
     healPotion     = true,

@@ -451,6 +451,10 @@ event.register("modConfigReady", function()
     }
 
     combatPage:createYesNoButton {
+        label    = "Stone throwing: bipeds without a ranged weapon throw stones",
+        variable = makeVar { id = "stoneThrowing", table = config },
+    }
+    combatPage:createYesNoButton {
         label    = "More frequent enemy attacks",
         variable = makeVar { id = "atak", table = config },
         restartRequired = true,

@@ -56,6 +56,7 @@ local function build(ContextClass)
 
         -- 1b: biped, stone delay elapsed -> MULTI-STEP stone throw (acquire/charge/release)
         b:Sequence("Biped throws stones")
+            b:Condition("Stone throwing on",   function(ctx) return config.stoneThrowing end)
             b:Condition("Stone delay elapsed", function(ctx) return ctx.counter > config.AIsec end)
             b:Condition("Detected & LoS",      function(ctx) return ctx.hasLineOfSight end)
             b:Condition("No ranged weapon",    function(ctx) return not ctx.hasRangedWeapon end)
@@ -75,6 +76,7 @@ local function build(ContextClass)
 
         -- 1d: biped, not ready to throw yet -> wait
         b:Sequence("Biped wait for stones")
+            b:Condition("Stone throwing on", function(ctx) return config.stoneThrowing end)
             b:Condition("Detected & LoS",    function(ctx) return ctx.hasLineOfSight end)
             b:Condition("No ranged weapon",  function(ctx) return not ctx.hasRangedWeapon end)
             b:Condition("Is biped",          function(ctx) return ctx.attackType == 1 end)
