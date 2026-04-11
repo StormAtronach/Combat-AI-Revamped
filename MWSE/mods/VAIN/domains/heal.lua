@@ -18,26 +18,21 @@
 -- over every other combat behavior. An enemy will always try to heal before
 -- it tries to throw stones, charge melee, or re-engage.
 -- =============================================================================
-
-local htn       = require("sb_htn.interop")
+local htn = require("sb_htn.interop")
 local operators = require("VAIN.operators")
-local config    = require("VAIN.config").config
+local config = require("VAIN.config").config
 
 ---@param ContextClass table
 ---@return table  -- sb_htn Domain (untyped external library)
 local function build(ContextClass)
-    local b = htn.DomainBuilder:new(ContextClass, "Heal")
+	local b = htn.DomainBuilder:new(ContextClass, "Heal")
 
-    b
-      :Sequence("Heal up")
-        :Condition("Low health", function(ctx)
-            return ctx.healthNorm < config.healThreshold
-        end)
-        :Action("Find potion"):Do(operators.findRestoreHealthPotion):End()
-        :Action("Drink potion"):Do(operators.drinkHealPotion):End()
-      :End()
+	b:Sequence("Heal up"):Condition("Low health", function(ctx)
+		return ctx.healthNorm < config.healThreshold
+	end):Action("Find potion"):Do(operators.findRestoreHealthPotion):End():Action("Drink potion"):Do(
+	operators.drinkHealPotion):End():End()
 
-    return b:Build()
+	return b:Build()
 end
 
 return build

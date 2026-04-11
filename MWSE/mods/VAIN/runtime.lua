@@ -9,10 +9,9 @@
 -- these through every operator's signature would be ugly. A shared table
 -- module is the lightest-weight DI container that works.
 -- =============================================================================
-
 return {
-    player        = nil,  ---@type tes3reference?
-    mobilePlayer  = nil,  ---@type tes3mobilePlayer?
-    playerPos     = nil,  ---@type tes3vector3?
-    activeEnemies = {},   ---@type table<tes3reference, table>
+	player = nil, ---@type tes3reference?
+	mobilePlayer = nil, ---@type tes3mobilePlayer?
+	playerPos = nil, ---@type tes3vector3?
+	activeEnemies = {}, ---@type table<tes3reference, table>
 }
