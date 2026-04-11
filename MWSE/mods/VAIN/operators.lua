@@ -23,6 +23,21 @@ local M = {}
 -- Single-step combat operators
 -- -----------------------------------------------------------------------------
 
+function M.castOffensiveSpell(ctx)
+	if not ctx.combatSession then
+		return ETaskStatus.Failure
+	end
+	local entry = helpers.selectOffensiveSpell(ctx.offensiveSpells, ctx)
+	if not entry then
+		return ETaskStatus.Failure
+	end
+	ctx.combatSession.selectedAction = entry.action
+	ctx.combatSession.selectedSpell = entry.spell
+	ctx.actionData.aiBehaviorState = 3
+	ctx.lastStatus = "CAST: " .. (entry.spell.name or "?")
+	return ETaskStatus.Success
+end
+
 function M.keepShootingRanged(ctx)
 	if not ctx.combatSession then
 		return ETaskStatus.Failure

@@ -55,6 +55,10 @@ local buildArcherStance = require("VAIN.domains.archer_stance")
 
 local log = mwse.Logger.new { modName = "VAIN", moduleName = "main", level = config.logLevel }
 
+-- Cached vanilla GMST values for the optional combat-delay tweak (nil until first applyGMSTConfig call).
+local origCombatDelayCreature
+local origCombatDelayNPC
+
 -- =============================================================================
 -- AI STATE TABLES
 -- BEH_NAME: tes3.aiBehaviorState - https://mwse.github.io/MWSE/references/ai-behavior-states/
@@ -119,6 +123,24 @@ local timerHandle ---@type mwseTimer?
 local function mountSlot(slotId, subDomain)
 	rootDomain:ClearSlot(slotId) ---@diagnostic disable-line: undefined-field
 	rootDomain:TrySetSlotDomain(slotId, subDomain) ---@diagnostic disable-line: undefined-field
+end
+
+-- Apply (or restore) the optional combat-delay GMSTs and range weapon priority.
+-- Captures the vanilla values on first call (before any modification) and reuses
+-- them for all subsequent calls, so toggling off always restores correctly.
+local function applyGMSTConfig()
+	tes3.findGMST("fAIRangeMeleeWeaponMult").value = config.gmst
+	if origCombatDelayCreature == nil then
+		origCombatDelayCreature = tes3.findGMST("fCombatDelayCreature").value
+		origCombatDelayNPC = tes3.findGMST("fCombatDelayNPC").value
+	end
+	if config.atak then
+		tes3.findGMST("fCombatDelayCreature").value = -0.4
+		tes3.findGMST("fCombatDelayNPC").value = -0.4
+	else
+		tes3.findGMST("fCombatDelayCreature").value = origCombatDelayCreature
+		tes3.findGMST("fCombatDelayNPC").value = origCombatDelayNPC
+	end
 end
 
 local function reconfigureSlots()
@@ -370,7 +392,7 @@ event.register("loaded", function()
 	runtime.mobilePlayer = tes3.mobilePlayer
 	runtime.playerPos = tes3.player.position
 	runtime.activeEnemies = {}
-	tes3.findGMST("fAIRangeMeleeWeaponMult").value = config.gmst
+	applyGMSTConfig()
 	-- Re-mount slots in case the player changed MCM toggles in the main menu
 	reconfigureSlots()
 end)
@@ -388,6 +410,7 @@ event.register("modConfigReady", function()
 	-- we want both behaviors so we set onClose ourselves.
 	template.onClose = function()
 		mwse.saveConfig("VAIN", config)
+		applyGMSTConfig()
 		reconfigureSlots()
 	end
 
@@ -396,70 +419,95 @@ event.register("modConfigReady", function()
 	-- ---------- Combat behavior page ----------
 	local combatPage = template:createSideBarPage{ label = "Combat" }
 	combatPage.sidebar:createInfo{
-		text = "These toggles mount or unmount entire HTN sub-domains. " ..
-		"Changes take effect on the next planner tick - no save/reload required.",
+		text = "Hover over any option to see what it does.\n\n" ..
+		"Most toggles mount or unmount HTN sub-domains and take effect on the next " ..
+		"planner tick - no save or reload required.",
 	}
 
-	combatPage:createYesNoButton{
-		label = "Exclude scripted creatures (recommended)",
+	-- General
+	local catGeneral = combatPage:createCategory{ label = "General" }
+	catGeneral:createYesNoButton{
+		label = "Exclude scripted creatures",
+		description = "Prevents VAIN from running on creatures that are under script " ..
+		"control. Recommended - disabling this can interfere with scripted encounters " ..
+		"and quest creatures.",
 		variable = makeVar { id = "excludeScriptedCreatures", table = config },
 	}
-	combatPage:createYesNoButton{
-		label = "Mount: Drink healing potion when low health",
+
+	-- Healing
+	local catHeal = combatPage:createCategory{ label = "Healing" }
+	catHeal:createYesNoButton{
+		label = "Drink healing potion when low health",
+		description = "When an NPC's health drops below the threshold, VAIN searches " ..
+		"their inventory for a healing potion and drinks it. Takes effect on the next " ..
+		"planner tick.",
 		variable = makeVar { id = "healPotion", table = config },
 	}
-	combatPage:createPercentageSlider{
-		label = "Heal threshold (drink potion below this %% of max health)",
+	catHeal:createPercentageSlider{
+		label = "Heal threshold",
+		description = "Health percentage below which an NPC will attempt to drink a " ..
+		"healing potion.",
 		variable = makeVar { id = "healThreshold", table = config },
 	}
-	combatPage:createYesNoButton{
-		label = "Mount: Override flee -> stones / charge",
+
+	-- Pursuit & re-engagement
+	local catPursuit = combatPage:createCategory{ label = "Pursuit & re-engagement" }
+	catPursuit:createYesNoButton{
+		label = "Fleeing bipeds switch to ranged attacks or charge melee",
+		description = "Intercepts the flee behaviour. Instead of running, the NPC " ..
+		"fights back using the best option available:\n\n" ..
+		"1. Ranged weapon (bow, crossbow, thrown) if readied\n" ..
+		"2. Monster ranged spells if available\n" ..
+		"3. Stones as a fallback (if stone throwing is enabled below)\n" ..
+		"4. Charge melee if none of the above apply\n\n" ..
+		"A short delay before throwing stones gives a moment of hesitation, " ..
+		"configurable below.",
 		variable = makeVar { id = "fleeOverride", table = config },
 	}
-	combatPage:createYesNoButton{
-		label = "Mount: Re-engage from search/flee state",
+	catPursuit:createYesNoButton{
+		label = "Re-engage from search/flee state",
+		description = "When an NPC has lost the player (search state) or is fleeing " ..
+		"but still has line of sight, VAIN forces re-engagement. Priority order:\n\n" ..
+		"1. Ranged weapon if readied\n" ..
+		"2. Monster ranged spells if available\n" ..
+		"3. Stones as a fallback (if stone throwing is enabled below)\n" ..
+		"4. Hold position if none of the above apply or line of sight is lost\n\n" ..
+		"Unlike flee mode, there is no delay before throwing stones here - the " ..
+		"player has already been spotted.",
 		variable = makeVar { id = "searchReengage", table = config },
 	}
-	combatPage:createYesNoButton{
-		label = "Mount: Force re-engage when no combat session",
+	catPursuit:createYesNoButton{
+		label = "Force re-engage when session drops",
+		description = "Detects when the combat session is silently dropped mid-fight " ..
+		"(can happen after a summon completes) and calls startCombat again to resume " ..
+		"pursuit.",
 		variable = makeVar { id = "sessionless", table = config },
 	}
-	combatPage:createYesNoButton{
-		label = "Smart Mages: ranged stance, empower de-spam, magicka fallback",
-		variable = makeVar { id = "smartMages", table = config },
-	}
-	combatPage:createYesNoButton{
-		label = "Archer stance: maintain engagement distance for ranged weapon users",
-		variable = makeVar { id = "archerStance", table = config },
-	}
-	combatPage:createSlider{
-		label = "Archer engagement distance",
-		min = 100,
-		max = 1500,
-		step = 50,
-		jump = 100,
-		variable = makeVar { id = "archerEngagementDistance", table = config },
-	}
-
-	combatPage:createYesNoButton{
-		label = "Stone throwing: bipeds without a ranged weapon throw stones",
+	catPursuit:createYesNoButton{
+		label = "Enable stone throwing",
+		description = "Bipeds without a ranged weapon or monster ranged spells will " ..
+		"pick up and throw stones. NPCs that have either of those will use them instead " ..
+		"and never reach the stone path.\n\n" ..
+		"This toggle affects both 'Fleeing bipeds' and 'Re-engage from search' above - " ..
+		"disabling it removes the stone path from both.",
 		variable = makeVar { id = "stoneThrowing", table = config },
 	}
-	combatPage:createYesNoButton{
-		label = "More frequent enemy attacks",
-		variable = makeVar { id = "atak", table = config },
-		restartRequired = true,
-	}
-	combatPage:createSlider{
-		label = "Seconds before enemies switch to throwing stones",
+	catPursuit:createSlider{
+		label = "Stone throw delay (flee mode only)",
+		description = "Seconds a fleeing biped waits before reaching for a stone. " ..
+		"Gives a moment of hesitation before switching from flee to attack.\n\n" ..
+		"Has no effect in search mode - NPCs that have already spotted the player " ..
+		"throw immediately.",
 		min = 0,
 		max = 10,
 		step = 1,
 		jump = 1,
 		variable = makeVar { id = "AIsec", table = config },
 	}
-	combatPage:createSlider{
+	catPursuit:createSlider{
 		label = "Stone damage",
+		description = "Maximum damage per stone hit.\n\nRequires a game restart - " ..
+		"the stone weapon object is created once at startup.",
 		min = 1,
 		max = 10,
 		step = 1,
@@ -467,8 +515,48 @@ event.register("modConfigReady", function()
 		variable = makeVar { id = "stdmg", table = config },
 		restartRequired = true,
 	}
-	combatPage:createSlider{
-		label = "Range weapon priority (vanilla 5, default 70)",
+
+	-- Ranged combat
+	local catRanged = combatPage:createCategory{ label = "Ranged combat" }
+	catRanged:createYesNoButton{
+		label = "Smart Mages",
+		description = "For NPCs with offensive target-range spells: widens engagement " ..
+		"distance while they have enough magicka to cast, collapsing back to melee " ..
+		"range when magicka runs low. Also reduces empower/dispel spam.",
+		variable = makeVar { id = "smartMages", table = config },
+	}
+	catRanged:createYesNoButton{
+		label = "Archer stance",
+		description = "Keeps ranged weapon users at a preferred distance rather than " ..
+		"letting the engine push them into melee range.",
+		variable = makeVar { id = "archerStance", table = config },
+	}
+	catRanged:createSlider{
+		label = "Archer engagement distance",
+		description = "Distance (in game units) that archers try to maintain from the " ..
+		"player. Vanilla combat distance is around 128.",
+		min = 100,
+		max = 1500,
+		step = 50,
+		jump = 100,
+		variable = makeVar { id = "archerEngagementDistance", table = config },
+	}
+
+	-- Engine tweaks
+	local catEngine = combatPage:createCategory{ label = "Engine tweaks" }
+	catEngine:createYesNoButton{
+		label = "More frequent attacks",
+		description = "Sets fCombatDelayCreature and fCombatDelayNPC to -0.4, making " ..
+		"enemies attack more often. Disabled by default to avoid conflicts with other " ..
+		"mods that touch these GMSTs.\n\nTakes effect immediately when you close the " ..
+		"MCM. Toggling off restores the vanilla values.",
+		variable = makeVar { id = "atak", table = config },
+	}
+	catEngine:createSlider{
+		label = "Range weapon priority",
+		description = "Controls fAIRangeMeleeWeaponMult: how strongly the AI prefers " ..
+		"ranged weapons over melee. Vanilla default is 5; VAIN default is 70.\n\n" ..
+		"Takes effect immediately when you close the MCM.",
 		min = 0,
 		max = 100,
 		step = 1,
@@ -552,10 +640,7 @@ event.register("initialized", function()
 	tes3.findGMST("iAutoSpellConjurationMax").value = 3
 	tes3.findGMST("iAutoSpellDestructionMax").value = 15
 	tes3.findGMST("fMagicCreatureCastDelay").value = 0
-	if config.atak then
-		tes3.findGMST("fCombatDelayCreature").value = -0.4
-		tes3.findGMST("fCombatDelayNPC").value = -0.4
-	end
+	applyGMSTConfig()
 
 	-- Build the root domain (with empty slots) and the three sub-domains.
 	-- Each is built exactly once and then reused across every enemy and tick.

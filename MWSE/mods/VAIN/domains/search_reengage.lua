@@ -65,6 +65,17 @@ local function build(ContextClass)
 	b:Action("Fire monster ranged"):Do(operators.keepShootingRanged):End()
 	b:End()
 
+	-- Search/flee, offensive spells available and affordable -> cast best scoring spell
+	b:Sequence("Search -> cast spell")
+	b:Condition("Has offensive spells", function(ctx)
+		return ctx.offensiveSpells ~= nil
+	end)
+	b:Condition("Detected & LoS", function(ctx)
+		return ctx.hasLineOfSight
+	end)
+	b:Action("Cast spell"):Do(operators.castOffensiveSpell):End()
+	b:End()
+
 	-- Search/flee, biped, no ranged weapon, LoS -> stone throw (no delay)
 	b:Sequence("Search -> stones (multi-step)")
 	b:Condition("Stone throwing on", function(ctx)

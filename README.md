@@ -74,6 +74,151 @@ Creatures that have an MWScript attached to their base object can be excluded fr
 
 ---
 
+## Domain logic reference
+
+This section documents the exact decision tree each domain follows. Read this if you want to understand precisely when a behaviour fires, why an NPC chose a particular action, or how to predict what VAIN will do in a given situation.
+
+### Root domain - slot priority order
+
+The root selector walks the following slots in order. The first slot whose conditions are met takes over the tick; all lower slots are skipped.
+
+| Priority | Slot | Activates when |
+| --- | --- | --- |
+| 0 (highest) | Heal | Health below threshold and a restore-health potion is in inventory |
+| 1 | Flee override | Combat session active, selected action is flee (7), health > 10%, flee value below limit |
+| 2 | Search / re-engage | Behaviour state is idle-with-session (2), searching (5), or fleeing (6) |
+| 3 | Sessionless | No active combat session |
+| 4 | Ranged stance | Has at least one offensive target-range spell |
+| 5 | Archer stance | Has a ranged weapon readied |
+| - | Frozen handler | Behaviour state is -1 (frozen) - always active, not a slot |
+| - | Idle tidy | Unconditional fallback - always fires if nothing above matched |
+
+### Heal
+
+Activates when health is below `healThreshold` AND the NPC has a restore-health potion in their inventory. The sequence is:
+
+1. Health check (below threshold)
+2. Find potion in inventory - scanned once and cached; rescans only after a potion is consumed
+3. Drink it - applies the alchemy as a magic source and removes one from inventory
+
+If step 2 fails (no potion found), the planner falls through to the next slot. An NPC without potions behaves identically to vanilla.
+
+### Flee override
+
+Activates when the combat session's selected action is flee (7), health is above 10%, and the NPC's flee value is below their personal flee limit. The selector tries the following sequences in order:
+
+```
+1a.   Has ranged weapon + LoS
+        -> keep shooting
+
+1a.5  Has monster ranged spells + LoS
+        -> fire projectile attack
+
+1a.7  Has offensive spells + LoS
+        -> cast best scoring spell
+           (fails gracefully if all spells are unaffordable or out of range)
+
+1b.   Biped + no ranged weapon + LoS + stone throwing on + delay elapsed
+        -> stone sequence: acquire -> wind up -> release
+
+1c.   Creature + no ranged weapon + LoS
+        -> chase (engine switches to attack behaviour state)
+
+1d.   Biped + no ranged weapon + LoS + stone throwing on + delay not yet elapsed
+        -> increment counter and hold
+           (accumulates ticks until the delay for 1b is satisfied)
+
+1e.   LoS
+        -> charge melee
+
+1f.   Creature + no LoS
+        -> force re-engage (startCombat)
+           (predator instinct: hunts the player even without sight)
+
+1g.   Biped + no LoS
+        -> idle / resume flee
+           (takes the opening to run while the player is out of sight)
+```
+
+**Stone delay (1d / 1b pair):** when a biped enters flee override with no ranged option, 1d fires each tick and increments a counter. Once the counter exceeds the configurable delay, 1d fails and 1b fires. This gives a moment of hesitation before a stone is thrown. The delay does not apply in search mode - a NPC that has already spotted and lost the player throws immediately on redetection.
+
+**Spell scoring (1a.7):** the operator selects the best affordable spell using a multiplicative scoring system. Target-range spells are strongly preferred over touch-range. Touch-range spells are vetoed when the player is farther than melee range. If no spell passes, the sequence fails and the planner falls through to 1b.
+
+**No LoS split (1f / 1g):** creatures and bipeds diverge when sight is lost. Creatures call `startCombat` and hunt - they have no concept of tactical retreat. Bipeds stand down and let the engine's flee behaviour resume - they take the opening to run.
+
+### Search and re-engage
+
+Activates when the behaviour state is idle-with-active-session (beh=2 with a session present), searching (beh=5), or fleeing (beh=6) - but only when flee override did not take over. The selector tries:
+
+```
+Idle with active session
+        -> force re-engage
+           (engine silently dropped the session, e.g. after a summon completed)
+
+Has ranged weapon + LoS
+        -> keep shooting
+
+Has monster ranged spells + LoS
+        -> fire projectile attack
+
+Has offensive spells + LoS
+        -> cast best scoring spell
+
+Biped + no ranged weapon + stone throwing on + LoS
+        -> stone sequence (no counter delay)
+
+Fallback
+        -> idle / hold position
+```
+
+There is no counter delay before stone throwing here. By the time this domain fires, the NPC has already spotted the player and lost them - they throw immediately on redetection to punish re-appearance. The delay belongs to flee override, where the NPC is under pressure and needs a moment to react.
+
+### Sessionless
+
+Activates when the NPC has no active combat session. The engine sometimes silently drops the session mid-fight, most commonly after a summon completes. Two outcomes based on fight value:
+
+- **Fight value > 50** - calls `startCombat` to restart the session and resume pursuit.
+- **Fight value <= 50** - removes the NPC from VAIN's active registry. They have calmed down and are no longer tracked.
+
+Spell casting is intentionally excluded from this domain. Without a combat session, applying a magic source is unsafe.
+
+### Ranged stance
+
+Activates when the NPC has at least one offensive target-range spell. Manages `combatSession.distance` each tick to keep the NPC at spell-casting range:
+
+- **Affordable target-range spell available + LoS** - widen distance to `rangedEngagementDistance`. The engine repositions the NPC instead of letting them close to melee.
+- **No affordable spell, or no LoS** - collapse distance to 128 (melee range). The NPC closes in and fights rather than standing idle at range.
+
+### Archer stance
+
+Activates when the NPC has a ranged weapon readied (bow, crossbow, or thrown). Manages `combatSession.distance` each tick:
+
+- **Has LoS** - widen to `archerEngagementDistance`. Keeps the archer at bow range.
+- **No LoS** - collapse to 128. The engine chases the player to re-establish line of sight, then widens again once contact is made.
+
+### Frozen handler
+
+Fires when behaviour state is -1 (frozen). This state appears when a control spell (calm, frenzy, command) has fired on the NPC. Two outcomes:
+
+- **Control spell detected** - removes the NPC from VAIN's active registry. Controlled NPCs should not be planned for.
+- **Frozen but no control spell** - calls `startCombat` to kick the engine out of the stuck state.
+
+### Idle tidy
+
+Unconditional fallback. Fires when no other slot matched - typically during normal melee combat, when the engine is handling things correctly and VAIN has nothing to override. Resets the stone-throw counter if the NPC has no ranged weapon, preventing stale counter values from carrying over when an NPC picks up or drops a weapon mid-fight.
+
+### Reaction rules
+
+The reaction rules run on the `determinedAction` event, which fires every time the engine picks a combat action for an NPC. Rules are evaluated in priority order; the first match wins.
+
+**Summon rule** - when the engine selects a summon action repeatedly, VAIN tracks consecutive summon decisions. After a threshold of repeated summons, the action is overridden with a fallback offensive spell or melee to break the loop.
+
+**Empower rule** - when the engine selects an empower action (self-buff or bound weapon), VAIN pins the chosen spell on the first cast. On subsequent ticks it checks whether the spell is already active on the NPC. If it is, the loop is broken by switching to an affordable offensive spell, or melee if none is available. Re-entry is suppressed for a cooldown equal to the spell's duration.
+
+**Flee rule** - flee decisions are evaluated against the NPC's health and flee value. If VAIN's flee limit has not been reached, the decision is replaced with a re-engage call. This is the companion to the flee override slot: the reaction rule intercepts the raw flee decision as it leaves the engine; the HTN domain then decides what to do instead.
+
+---
+
 ## Requirements
 
 - [MWSE](https://github.com/MWSE/MWSE) (latest nightly)
@@ -104,7 +249,7 @@ All options are in **Options → Mod Configuration → VAIN**. Changes to HTN sl
 | Smart Mages | On | Ranged stance, empower de-spam, magicka fallback |
 | Archer stance | On | Maintain engagement distance for ranged weapon users |
 | Archer engagement distance | 600 | Units; range 100–1500 |
-| More frequent attacks | **Off** | Reduces `fCombatDelayCreature` and `fCombatDelayNPC` - disabled by default to avoid conflicts; requires restart |
+| More frequent attacks | **Off** | Reduces `fCombatDelayCreature` and `fCombatDelayNPC` - disabled by default to avoid conflicts; takes effect immediately |
 | Stone throw delay | 2s | Seconds before a biped reaches for a stone |
 | Stone damage | 5 | Max damage per stone |
 | Ranged weapon priority | 70 | Engine GMST; vanilla default is 5 |
@@ -117,7 +262,7 @@ VAIN sets `combatSession.distance` on tracked enemies and modifies the following
 
 `fAIRangeMeleeWeaponMult`, `fAIFleeFleeMult`, `fAIFleeHealthMult`, `fFleeDistance`, `iAutoSpellTimesCanCast`, `iAutoSpellConjurationMax`, `iAutoSpellDestructionMax`, `fMagicCreatureCastDelay`
 
-The **More frequent attacks** option (`fCombatDelayCreature`, `fCombatDelayNPC`) is **disabled by default** and only applies if you turn it on in the MCM. It requires a game restart to take effect.
+The **More frequent attacks** option (`fCombatDelayCreature`, `fCombatDelayNPC`) is **disabled by default** and only applies if you turn it on in the MCM. Changes take effect when you close the MCM - no restart needed. The vanilla values are restored if you toggle it back off.
 
 Any mod that writes the same GMSTs will conflict on those values - last writer wins. No scripts are patched and no base records are modified.
 
