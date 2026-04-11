@@ -6,7 +6,7 @@
 -- -------
 -- The Morrowind engine calls `determinedAction` every time it picks a combat
 -- action for an NPC. This module intercepts those decisions and overrides them
--- when the engine's choice would produce bad behaviour — freezing at range,
+-- when the engine's choice would produce bad behaviour - freezing at range,
 -- spamming bound weapons, fleeing unnecessarily, casting while silenced, etc.
 --
 -- This is purely reactive: one engine decision in, one override out (or none).
@@ -32,13 +32,13 @@
 -- below it in the list are never evaluated for that tick.
 --
 -- Each rule has three fields:
---   name  (string)    — kebab-case identifier, used for logging and next-chaining
---   match (function)  — (e, ctx) → boolean; pure read, no side effects
---   apply (function)  — (e, ctx) → nil; does the work, logs what happened
+--   name  (string)    - kebab-case identifier, used for logging and next-chaining
+--   match (function)  - (e, ctx) -> boolean; pure read, no side effects
+--   apply (function)  - (e, ctx) -> nil; does the work, logs what happened
 --
 -- An optional `next` field (string rule name) lets a rule nominate one follow-up
 -- rule to evaluate after itself. This is intended for edge cases where a rule
--- needs to "and also check X" — it is not the primary control flow mechanism.
+-- needs to "and also check X" - it is not the primary control flow mechanism.
 -- Sequential logic (tick counters, pin state) lives in a single apply() rather
 -- than being split across chained rules.
 --
@@ -95,7 +95,7 @@ end
 
 -- The engine picks flee (7) when the NPC is scared. We suppress it as long as
 -- the NPC is not critically wounded and hasn't exceeded their personal flee
--- threshold — forcing them back into melee so they don't turn and run mid-fight.
+-- threshold - forcing them back into melee so they don't turn and run mid-fight.
 -- If neither condition holds (they're badly hurt or genuinely terrified), the
 -- rule doesn't match and the flee action is allowed through untouched.
 local fleeSuppressRule = {
@@ -105,15 +105,15 @@ local fleeSuppressRule = {
     end,
     apply = function(e, ctx)
         forceMelee(e, ctx)
-        if config.m4 then tes3.messageBox("VAIN: flee suppressed → melee  %s", ctx.actorObj.name) end
-        log:debug("[determinedAction] %s: flee-suppress → melee", ctx.actorObj.name)
+        if config.m4 then tes3.messageBox("VAIN: flee suppressed -> melee  %s", ctx.actorObj.name) end
+        log:debug("[determinedAction] %s: flee-suppress -> melee", ctx.actorObj.name)
     end,
 }
 
 -- ============================================================
 -- Action 6: summon
 -- summon-cooldown bails out without touching the tick counter.
--- summon-process handles the rest: increment → stuck check → allow.
+-- summon-process handles the rest: increment -> stuck check -> allow.
 -- ============================================================
 
 -- After a summon loop is broken (summon-process detected a stuck NPC), we
@@ -128,7 +128,7 @@ local summonCooldownRule = {
     end,
     apply = function(e, ctx)
         forceMelee(e, ctx)
-        log:debug("[determinedAction] %s: summon-cooldown (broke %.0fs ago) → melee",
+        log:debug("[determinedAction] %s: summon-cooldown (broke %.0fs ago) -> melee",
             ctx.actorObj.name, os.clock() - ctx.summonBrokeTime)
     end,
 }
@@ -140,7 +140,7 @@ local summonCooldownRule = {
 -- fights instead of standing still trying to summon indefinitely.
 local summonProcessRule = {
     name  = "summon-process",
-    match = function(e, ctx)
+    match = function()
         return true
     end,
     apply = function(e, ctx)
@@ -151,7 +151,7 @@ local summonProcessRule = {
             ctx.summonTicks     = 0
             ctx.summonBrokeTime = os.clock()
             forceMelee(e, ctx)
-            log:debug("[determinedAction] %s: summon-stuck → melee (cooldown 60s)",
+            log:debug("[determinedAction] %s: summon-stuck -> melee (cooldown 60s)",
                 ctx.actorObj.name)
         end
     end,
@@ -164,8 +164,8 @@ local summonProcessRule = {
 -- The engine can pick an offensive spell even when the NPC can't actually cast
 -- it: no magicka, silenced, or (for target-range) no line of sight. Rather than
 -- letting the NPC stand frozen at range, we redirect to melee so they stay
--- active. Touch-range spells (4) don't need LoS — the engine chases the player
--- into range — so LoS is only checked for target-range (5).
+-- active. Touch-range spells (4) don't need LoS - the engine chases the player
+-- into range - so LoS is only checked for target-range (5).
 -- Only active when smartMages is enabled; otherwise the rule never matches.
 local cantCastSpellRule = {
     name  = "cant-cast-spell",
@@ -190,7 +190,7 @@ local cantCastSpellRule = {
                 ctx.mobile.magicka.current, spell and spell.magickaCost or 0)
         end
         forceMelee(e, ctx)
-        log:debug("[determinedAction] %s: cant-cast-spell '%s' (%s) → melee",
+        log:debug("[determinedAction] %s: cant-cast-spell '%s' (%s) -> melee",
             ctx.actorObj.name, spell and spell.name or "?", reason)
     end,
 }
@@ -199,12 +199,12 @@ local cantCastSpellRule = {
 -- Action 8: empower
 -- Early-exit rules bail out before any state is mutated.
 -- empower-process handles the rest as a sequential pipeline:
---   increment tick → pin spell → check if already active → break out if stuck.
+--   increment tick -> pin spell -> check if already active -> break out if stuck.
 -- ============================================================
 
 -- Two early exits that allow the empower action through without any processing:
--- • smartMages disabled — the whole empower subsystem is off, do nothing.
--- • NPC is knocked down — can't cast anyway, no point in touching state.
+-- • smartMages disabled - the whole empower subsystem is off, do nothing.
+-- • NPC is knocked down - can't cast anyway, no point in touching state.
 -- Both result in the action being allowed; we just skip all the pin/stuck logic.
 local empowerKnockedDownRule = {
     name  = "empower-knocked-down",
@@ -213,7 +213,7 @@ local empowerKnockedDownRule = {
     end,
     apply = function(e, ctx)
         if ctx.isKnockedDown then
-            log:debug("[determinedAction] %s: empower-knocked-down → allow", ctx.actorObj.name)
+            log:debug("[determinedAction] %s: empower-knocked-down -> allow", ctx.actorObj.name)
         end
     end,
 }
@@ -234,12 +234,12 @@ local empowerCooldownRule = {
         if picked then
             ctx.mobile:equipMagic{ source = picked.spell }
             e.session.selectedAction = picked.action
-            log:debug("[determinedAction] %s: empower-cooldown (%.1fs left) → %s '%s'",
+            log:debug("[determinedAction] %s: empower-cooldown (%.1fs left) -> %s '%s'",
                 ctx.actorObj.name, left,
                 picked.action == 5 and "target-spell" or "touch-spell", picked.spell.name)
         else
             forceMelee(e, ctx)
-            log:debug("[determinedAction] %s: empower-cooldown (%.1fs left) → melee",
+            log:debug("[determinedAction] %s: empower-cooldown (%.1fs left) -> melee",
                 ctx.actorObj.name, left)
         end
     end,
@@ -259,7 +259,7 @@ local empowerDispelNoEffectRule = {
         ctx.empowerTicks = 0
         ctx.empowerSpell = nil
         forceMelee(e, ctx)
-        log:debug("[determinedAction] %s: empower-dispel-no-effect → melee", ctx.actorObj.name)
+        log:debug("[determinedAction] %s: empower-dispel-no-effect -> melee", ctx.actorObj.name)
     end,
 }
 
@@ -269,14 +269,14 @@ local empowerDispelNoEffectRule = {
 --   2. Pin the chosen spell on the first tick so the engine can't cycle through
 --      different bound weapons each tick.
 --   3. If the engine switched to a different spell, force it back to the pinned one.
---   4. If the pinned spell is already active on the NPC, it doesn't need casting —
+--   4. If the pinned spell is already active on the NPC, it doesn't need casting -
 --      skip ahead to stuck handling immediately.
 --   5. If the tick counter reaches empowerStuckMax, break out: redirect to an
 --      affordable offensive spell (or melee), reset all empower state, and start
 --      the cooldown so the NPC doesn't loop straight back into empower next tick.
 local empowerProcessRule = {
     name  = "empower-process",
-    match = function(e, ctx)
+    match = function()
         return true
     end,
     apply = function(e, ctx)
@@ -290,16 +290,16 @@ local empowerProcessRule = {
         -- Pin the spell on the first tick; force back if the engine switched.
         if not ctx.empowerSpell then
             ctx.empowerSpell = spell
-            log:debug("[determinedAction] %s: empower-pin → '%s'", ctx.actorObj.name, spell.name)
+            log:debug("[determinedAction] %s: empower-pin -> '%s'", ctx.actorObj.name, spell.name)
         elseif spell ~= ctx.empowerSpell then
-            log:debug("[determinedAction] %s: empower-pin → engine switched '%s'→'%s', forcing back (tick %d)",
+            log:debug("[determinedAction] %s: empower-pin -> engine switched '%s'->'%s', forcing back (tick %d)",
                 ctx.actorObj.name, spell.name, ctx.empowerSpell.name, ctx.empowerTicks)
             ctx.mobile:equipMagic{ source = ctx.empowerSpell }
         end
 
         -- If the pinned spell is already active, skip straight to stuck handling.
         if ah.isSpellActive(ctx.ref, ctx.empowerSpell) then
-            log:debug("[determinedAction] %s: '%s' already active → triggering stuck",
+            log:debug("[determinedAction] %s: '%s' already active -> triggering stuck",
                 ctx.actorObj.name, ctx.empowerSpell.name)
             ctx.empowerTicks = config.empowerStuckMax
         end
@@ -318,13 +318,13 @@ local empowerProcessRule = {
             if picked then
                 ctx.mobile:equipMagic{ source = picked.spell }
                 e.session.selectedAction = picked.action
-                log:debug("[determinedAction] %s: empower-stuck (pinned: '%s', cooldown=%.0fs) → %s '%s' (pdist=%.0f)",
+                log:debug("[determinedAction] %s: empower-stuck (pinned: '%s', cooldown=%.0fs) -> %s '%s' (pdist=%.0f)",
                     ctx.actorObj.name, pinnedName, ctx.empowerBreakDuration,
                     picked.action == 5 and "target-spell" or "touch-spell", picked.spell.name,
                     ctx.playerDistance)
             else
                 forceMelee(e, ctx)
-                log:debug("[determinedAction] %s: empower-stuck (pinned: '%s', cooldown=%.0fs) → melee (pdist=%.0f)",
+                log:debug("[determinedAction] %s: empower-stuck (pinned: '%s', cooldown=%.0fs) -> melee (pdist=%.0f)",
                     ctx.actorObj.name, pinnedName, ctx.empowerBreakDuration, ctx.playerDistance)
             end
         end
@@ -353,7 +353,7 @@ local rules = {
     },
 }
 
--- Build name → rule index (for `next` chaining if used in future rules).
+-- Build name -> rule index (for `next` chaining if used in future rules).
 local index = {}
 for _, branch in pairs(rules) do
     for _, rule in ipairs(branch) do

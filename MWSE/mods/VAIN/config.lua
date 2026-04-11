@@ -17,7 +17,7 @@ M.SLOT_ARCHER_STANCE   = 6  -- maintain engagement distance for ranged weapon us
 --- mwse.saveConfig on close. All other modules read from this table.
 M.config = mwse.loadConfig("VAIN", {
     -- Original options
-    atak  = true,   -- More frequent enemy attacks (combat delay GMSTs)
+    atak  = false,  -- More frequent enemy attacks (combat delay GMSTs)
     m4    = false,  -- Debug messages (combat)
     gmst  = 70,     -- Range weapon priority (vanilla: 5)
     AIsec = 2,      -- Seconds before enemy switches to throwing stones

@@ -8,24 +8,29 @@
 --     pursuit without removing the session (e.g. after a summon completes).
 --     Force re-engage immediately via startCombat.
 --   * beh=5 (search) or beh=6 (flee) WITH detection + LoS: attack the player
---     using a ranged weapon or the multi-step stone throw.
+--     using a ranged weapon, monster ranged spells, or the multi-step stone throw.
 --   * beh=5/6 WITHOUT LoS: hold (idleTidy).
 --
 -- Note: beh=2 WITHOUT a session is handled by the sessionless domain (slot 3).
 -- The outer condition here excludes that case so sessionless can still fire.
+--
+-- Stone throws in search mode have no counter delay - the delay gate belongs
+-- to flee_override, where the biped is being pressured and needs a moment to
+-- react. In search mode the player has already been spotted and stones fly
+-- immediately.
 -- =============================================================================
 
-local htn       = require("sb_htn.interop")
-local operators = require("VAIN.operators")
+local htn                = require("sb_htn.interop")
+local operators          = require("VAIN.operators")
+local appendStoneActions = require("VAIN.domains.stone_throw")
 
 ---@param ContextClass table
 ---@return table  -- sb_htn Domain (untyped external library)
 local function build(ContextClass)
     local b = htn.DomainBuilder:new(ContextClass, "SearchReengage")
 
-    b
-      :Select("Re-engage from search/idle")
-        :Condition("Needs attention", function(ctx)
+    b:Select("Re-engage from search/idle")
+        b:Condition("Needs attention", function(ctx)
             -- beh=2 only when session is alive; no-session case belongs to sessionless
             return (ctx.behaviourState == 2 and ctx.combatSession ~= nil)
                 or ctx.behaviourState == 5
@@ -33,38 +38,38 @@ local function build(ContextClass)
         end)
 
         -- Idle with active session: engine dropped pursuit. Force restart.
-        :Sequence("Idle → restart pursuit")
-          :Condition("Idle with session", function(ctx)
-              return ctx.behaviourState == 2 and ctx.combatSession ~= nil
-          end)
-          :Action("Restart combat"):Do(operators.forceReengage):End()
-        :End()
-
-        -- Search/flee with ranged weapon and LoS → keep firing
-        :Sequence("Search → ranged")
-          :Condition("Has ranged weapon", function(ctx) return ctx.hasRangedWeapon end)
-          :Condition("Detected & LoS",    function(ctx) return ctx.hasLineOfSight end)
-          :Action("Search ranged"):Do(operators.keepShootingRanged):End()
-        :End()
-
-        -- Search/flee, biped, no ranged, LoS → multi-step stone throw
-        :Sequence("Search → stones (multi-step)")
-          :Condition("No ranged weapon", function(ctx) return not ctx.hasRangedWeapon end)
-          :Condition("Is biped",         function(ctx) return ctx.attackType == 1 end)
-          :Condition("Detected & LoS",   function(ctx) return ctx.hasLineOfSight end)
-          :Action("Acquire stone"):Do(operators.stoneAcquire):End()
-          :Action("Charge up")
-            :ExecutingCondition("LoS good and not frozen", function(ctx)
-                return ctx.hasLineOfSight and ctx.behaviourState ~= -1
+        b:Sequence("Idle -> restart pursuit")
+            b:Condition("Idle with session", function(ctx)
+                return ctx.behaviourState == 2 and ctx.combatSession ~= nil
             end)
-            :Do(operators.stoneChargeUp)
-          :End()
-          :Action("Release stone"):Do(operators.stoneRelease):End()
-        :End()
+            b:Action("Restart combat"):Do(operators.forceReengage):End()
+        b:End()
 
-        -- Search/flee but no LoS yet: hold position
-        :Action("Idle search"):Do(operators.idleTidy):End()
-      :End()
+        -- Search/flee with ranged weapon and LoS -> keep firing
+        b:Sequence("Search -> ranged")
+            b:Condition("Has ranged weapon", function(ctx) return ctx.hasRangedWeapon end)
+            b:Condition("Detected & LoS",    function(ctx) return ctx.hasLineOfSight end)
+            b:Action("Search ranged"):Do(operators.keepShootingRanged):End()
+        b:End()
+
+        -- Search/flee, biped with monster ranged spells, no bow, LoS -> fire projectile
+        b:Sequence("Search -> monster ranged")
+            b:Condition("Has ranged spells", function(ctx) return ctx.rangedSpells ~= nil end)
+            b:Condition("Detected & LoS",    function(ctx) return ctx.hasLineOfSight end)
+            b:Action("Fire monster ranged"):Do(operators.keepShootingRanged):End()
+        b:End()
+
+        -- Search/flee, biped, no ranged weapon, LoS -> stone throw (no delay)
+        b:Sequence("Search -> stones (multi-step)")
+            b:Condition("No ranged weapon", function(ctx) return not ctx.hasRangedWeapon end)
+            b:Condition("Is biped",         function(ctx) return ctx.attackType == 1 end)
+            b:Condition("Detected & LoS",   function(ctx) return ctx.hasLineOfSight end)
+            appendStoneActions(b)
+        b:End()
+
+        -- No LoS: hold position
+        b:Action("Idle search"):Do(operators.idleTidy):End()
+    b:End()
 
     return b:Build()
 end

@@ -3,7 +3,7 @@
 -- Primitive task operators. Each is a function (ctx) -> ETaskStatus.
 --
 -- Operators are the only place that mutates the engine. They contain no
--- branching logic about *whether* to act — that's the planner's job. They
+-- branching logic about *whether* to act - that's the planner's job. They
 -- just do their one thing and report Success / Failure / Continue.
 --
 -- Continue is the interesting one: returning Continue tells the planner
@@ -59,11 +59,6 @@ end
 -- -----------------------------------------------------------------------------
 
 function M.stoneAcquire(ctx)
-    -- Only commit once AIsec ticks have elapsed
-    if ctx.counter <= config.AIsec then
-        if not ctx.rangedSpells then ctx.counter = ctx.counter + 1 end
-        return ETaskStatus.Failure
-    end
     helpers.equipStone(ctx.ref, ctx.mobile, ctx.actorObj, math.random(2, 3))
     ctx.stoneCharge = 0
     ctx.lastStatus  = "STONE: ACQUIRE"
@@ -131,7 +126,7 @@ function M.idleTidy(ctx)
 end
 
 function M.incrementCounter(ctx)
-    if not ctx.rangedSpells then ctx.counter = ctx.counter + 1 end
+    ctx.counter = ctx.counter + 1
     ctx.lastStatus = "wait stone"
     return ETaskStatus.Success
 end

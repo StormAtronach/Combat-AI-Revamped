@@ -8,7 +8,7 @@
 -- The interesting bit is reconfigureSlots(): it's called once at init, again
 -- on every load, and again whenever the MCM page closes. It clears each slot
 -- and re-mounts only the ones the user has enabled. Slot toggles take effect
--- on the next planner tick — no save/reload needed.
+-- on the next planner tick - no save/reload needed.
 --
 -- File layout:
 --   config.lua             MCM defaults, slot ID constants
@@ -27,8 +27,13 @@
 --   main.lua                     (this file)
 -- =============================================================================
 
-local htn          = require("sb_htn.interop")
-local Planner      = htn.Planners.Planner
+local htn = include("sb_htn.interop")
+if not htn then
+    mwse.log("[VAIN] ERROR: sb_htn.interop not found. FluadHTN – The AI Framework is a required dependency. VAIN will not load.")
+    tes3.messageBox("VAIN: FluadHTN not found. VAIN will not load. See MWSE.log for details.")
+    return
+end
+local Planner = htn.Planners.Planner
 
 local cfg            = require("VAIN.config")
 local config         = cfg.config
@@ -52,22 +57,22 @@ local log = mwse.Logger.new{ modName = "VAIN", moduleName = "main", level = conf
 
 -- =============================================================================
 -- AI STATE TABLES
--- BEH_NAME: tes3.aiBehaviorState — https://mwse.github.io/MWSE/references/ai-behavior-states/
+-- BEH_NAME: tes3.aiBehaviorState - https://mwse.github.io/MWSE/references/ai-behavior-states/
 --   Values 1 and 5 are not in the official reference but appear in combat logs.
 --   1 is tentatively "pursue" (observed during active chase with LOS).
 --   5 is tentatively "search" (behaviourState == 5 in search_reengage.lua fires when the actor loses the player).
--- ACT_NAME: tes3combatSession.selectedAction — https://mwse.github.io/MWSE/types/tes3combatSession/#selectedaction
+-- ACT_NAME: tes3combatSession.selectedAction - https://mwse.github.io/MWSE/types/tes3combatSession/#selectedaction
 --   All values are official.
 -- =============================================================================
 
 local BEH_NAME = {
     [-1] = "frozen",  -- official: no decision yet; observed when control spells fire
     [0]  = "hello",   -- official
-    [1]  = "pursue",  -- not in reference; tentative — observed during active chase with LOS
+    [1]  = "pursue",  -- not in reference; tentative - observed during active chase with LOS
     [2]  = "idle",    -- official
     [3]  = "attack",  -- official: active melee/ranged combat
     [4]  = "avoid",   -- official: meaning unclear; not yet observed in logs
-    [5]  = "search",  -- not in reference; tentative — seen when player is lost
+    [5]  = "search",  -- not in reference; tentative - seen when player is lost
     [6]  = "flee",    -- official
     [8]  = "walk",    -- official: setAITravel forces this state, kills the combat session
     [12] = "greet",   -- official
@@ -104,7 +109,7 @@ local timerHandle ---@type mwseTimer?
 -- =============================================================================
 -- SLOT MANAGEMENT
 -- Mount/unmount sub-domains based on the current MCM toggles. Cheap enough
--- to call on every MCM close — it just walks 3 slot IDs.
+-- to call on every MCM close - it just walks 3 slot IDs.
 -- =============================================================================
 
 local function mountSlot(slotId, subDomain)
@@ -404,7 +409,7 @@ event.register("modConfigReady", function()
     local combatPage = template:createSideBarPage{ label = "Combat" }
     combatPage.sidebar:createInfo{
         text = "These toggles mount or unmount entire HTN sub-domains. " ..
-               "Changes take effect on the next planner tick — no save/reload required."
+               "Changes take effect on the next planner tick - no save/reload required."
     }
 
     combatPage:createYesNoButton {
@@ -420,7 +425,7 @@ event.register("modConfigReady", function()
         variable = makeVar { id = "healThreshold", table = config },
     }
     combatPage:createYesNoButton {
-        label    = "Mount: Override flee → stones / charge",
+        label    = "Mount: Override flee -> stones / charge",
         variable = makeVar { id = "fleeOverride", table = config },
     }
     combatPage:createYesNoButton {
@@ -471,7 +476,7 @@ event.register("modConfigReady", function()
     local debugPage = template:createSideBarPage{ label = "Debug" }
     debugPage.sidebar:createInfo{
         text = "Log level controls what gets written to MWSE.log.\n\n" ..
-               "DEBUG: logs AI state every combat tick — beh(aviour state), act(ion), " ..
+               "DEBUG: logs AI state every combat tick - beh(aviour state), act(ion), " ..
                "hp, fight, flee, line-of-sight, and the HTN decision. Useful for " ..
                "understanding the engine's combat state machine.\n\n" ..
                "TRACE: maximum verbosity."

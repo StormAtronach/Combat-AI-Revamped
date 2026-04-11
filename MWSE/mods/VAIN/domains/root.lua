@@ -9,7 +9,7 @@
 --
 -- Slot order = priority order (Selector tries top to bottom). Each Slot, if
 -- empty, simply fails to decompose and the Selector moves on. This means
--- toggling a slot off via MCM is "free" — no rebuild needed.
+-- toggling a slot off via MCM is "free" - no rebuild needed.
 -- =============================================================================
 
 local htn          = require("sb_htn.interop")
@@ -42,7 +42,7 @@ local function build(ContextClass)
         -- Slot 5: Maintain engagement distance for ranged weapon users
         :Slot(cfg.SLOT_ARCHER_STANCE)
 
-        -- Always-on: frozen state (-1) handler — control spell or stuck
+        -- Always-on: frozen state (-1) handler - control spell or stuck
         :Sequence("Frozen handler")
           :Condition("Frozen", function(ctx) return ctx.behaviourState == -1 end)
           :Action("Check control / restart"):Do(operators.checkControlSpell):End()

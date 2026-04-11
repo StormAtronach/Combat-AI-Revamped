@@ -1,6 +1,6 @@
 -- =============================================================================
 -- VAIN.helpers
--- Low-level engine touchpoints used by operators. Pure side-effect functions —
+-- Low-level engine touchpoints used by operators. Pure side-effect functions -
 -- no decision logic. If a function reads or writes the engine without making
 -- a choice about *whether* to do so, it lives here.
 -- =============================================================================

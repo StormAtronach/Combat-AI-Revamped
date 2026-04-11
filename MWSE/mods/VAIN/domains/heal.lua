@@ -11,7 +11,7 @@
 --   3. Drink it (apply the alchemy as a magic source, remove one from inv)
 --
 -- Step 2's Failure cleanly aborts the sequence and lets the planner fall
--- through to the next slot (flee_override etc) — so an enemy with no potions
+-- through to the next slot (flee_override etc) - so an enemy with no potions
 -- behaves exactly like before.
 --
 -- This slot is mounted FIRST in the root selector, giving heal top priority

@@ -5,9 +5,9 @@
 --
 -- For NPCs that have at least one offensive target-range spell, this domain
 -- manages combatSession.distance each tick:
---   * Enough magicka to cast → widen to rangedEngagementDistance so the engine
+--   * Enough magicka to cast -> widen to rangedEngagementDistance so the engine
 --     positions the NPC at spell-casting range instead of charging into melee.
---   * Not enough magicka     → collapse back to 128 so the NPC closes in and
+--   * Not enough magicka     -> collapse back to 128 so the NPC closes in and
 --     melees rather than standing uselessly at range.
 --
 -- Fails immediately for NPCs with no offensive target-range spell (ctx.rangedOffensiveSpell == nil),

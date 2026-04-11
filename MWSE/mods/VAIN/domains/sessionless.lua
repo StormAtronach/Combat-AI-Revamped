@@ -24,13 +24,13 @@ local function build(ContextClass)
       :Select("No combat session")
         :Condition("No session", function(ctx) return ctx.combatSession == nil end)
 
-        -- Fight value high → force re-engage
+        -- Fight value high -> force re-engage
         :Sequence("Force re-engage")
           :Condition("Wants to fight", function(ctx) return ctx.fightValue > 50 end)
           :Action("Restart combat"):Do(operators.forceReengage):End()
         :End()
 
-        -- Calmed down → drop from registry
+        -- Calmed down -> drop from registry
         :Sequence("Give up")
           :Condition("Calm", function(ctx) return ctx.fightValue <= 50 end)
           :Action("Forget enemy"):Do(operators.giveUp):End()

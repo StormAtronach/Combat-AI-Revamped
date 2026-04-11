@@ -5,9 +5,9 @@
 --
 -- For NPCs with a ranged weapon readied, this domain manages
 -- combatSession.distance each tick:
---   * Has line of sight → widen to archerEngagementDistance so the engine
+--   * Has line of sight -> widen to archerEngagementDistance so the engine
 --     positions the NPC at bow range instead of closing into melee.
---   * No line of sight  → collapse back to 128 so the NPC chases the player
+--   * No line of sight  -> collapse back to 128 so the NPC chases the player
 --     to re-establish LoS rather than standing idle at range.
 --
 -- Fails immediately when no ranged weapon is readied, so the root selector
@@ -26,13 +26,13 @@ local function build(ContextClass)
       :Select("Archer stance")
         :Condition("Has ranged weapon", function(ctx) return ctx.hasRangedWeapon end)
 
-        -- Has LoS → maintain bow engagement distance
+        -- Has LoS -> maintain bow engagement distance
         :Sequence("Set archer distance")
           :Condition("Has LoS", function(ctx) return ctx.hasLineOfSight end)
           :Action("Set archer distance"):Do(operators.setArcherDistance):End()
         :End()
 
-        -- No LoS → collapse to melee so the engine chases the player
+        -- No LoS -> collapse to melee so the engine chases the player
         :Action("Set melee distance"):Do(operators.setMeleeDistance):End()
       :End()
 
