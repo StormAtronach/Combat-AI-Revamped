@@ -1,5 +1,5 @@
 -- =============================================================================
--- CAIRN.runtime
+-- VAIN.runtime
 -- A small shared table holding references to game-world state that operators
 -- need but that aren't available at require-time. main.lua populates these
 -- fields during the `loaded` event.

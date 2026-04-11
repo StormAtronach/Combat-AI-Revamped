@@ -1,5 +1,5 @@
 -- =============================================================================
--- CAIRN.domains.ranged_stance
+-- VAIN.domains.ranged_stance
 --
 -- Sub-domain mounted into SLOT_RANGED_STANCE.
 --
@@ -15,8 +15,8 @@
 -- =============================================================================
 
 local htn       = require("sb_htn.interop")
-local operators = require("CAIRN.operators")
-local helpers   = require("CAIRN.helpers")
+local operators = require("VAIN.operators")
+local helpers   = require("VAIN.helpers")
 
 ---@param ContextClass table
 ---@return table  -- sb_htn Domain (untyped external library)

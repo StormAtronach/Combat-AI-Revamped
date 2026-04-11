@@ -1,5 +1,5 @@
 -- =============================================================================
--- CAIRN.operators
+-- VAIN.operators
 -- Primitive task operators. Each is a function (ctx) -> ETaskStatus.
 --
 -- Operators are the only place that mutates the engine. They contain no
@@ -14,9 +14,9 @@
 local htn         = require("sb_htn.interop")
 local ETaskStatus = htn.Tasks.ETaskStatus
 
-local helpers = require("CAIRN.helpers")
-local config  = require("CAIRN.config").config
-local runtime = require("CAIRN.runtime")
+local helpers = require("VAIN.helpers")
+local config  = require("VAIN.config").config
+local runtime = require("VAIN.runtime")
 
 
 local M = {}
@@ -149,12 +149,21 @@ function M.setRangedDistance(ctx)
     return ETaskStatus.Success
 end
 
---- Collapse combat distance back to melee range (NPC out of magicka).
+--- Widen combat distance so the engine keeps an archer at bow range.
+function M.setArcherDistance(ctx)
+    local session = ctx.mobile.combatSession
+    if not session then return ETaskStatus.Failure end
+    session.distance = config.archerEngagementDistance
+    ctx.lastStatus   = "ARCHER STANCE"
+    return ETaskStatus.Success
+end
+
+--- Collapse combat distance back to melee range.
 function M.setMeleeDistance(ctx)
     local session = ctx.mobile.combatSession
     if not session then return ETaskStatus.Failure end
     session.distance = 128
-    ctx.lastStatus   = "STANCE: low mana"
+    ctx.lastStatus   = "ARCHER: no LoS"
     return ETaskStatus.Success
 end
 

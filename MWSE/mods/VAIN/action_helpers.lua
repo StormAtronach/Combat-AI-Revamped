@@ -1,12 +1,12 @@
 -- =============================================================================
--- CAIRN.action_helpers
+-- VAIN.action_helpers
 -- Pure query helpers and meleeFallback, shared by reaction_rules.lua.
 -- Extracted from main.lua to avoid a circular dependency.
 -- These functions only read engine state; they make no decisions.
 -- =============================================================================
 
-local config = require("CAIRN.config").config
-local log    = mwse.Logger.new{ modName = "CAIRN", moduleName = "action_helpers", level = config.logLevel }
+local config = require("VAIN.config").config
+local log    = mwse.Logger.new{ modName = "VAIN", moduleName = "action_helpers", level = config.logLevel }
 
 local M = {}
 

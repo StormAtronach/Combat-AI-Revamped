@@ -1,5 +1,5 @@
 -- =============================================================================
--- CAIRN.domains.flee_override
+-- VAIN.domains.flee_override
 --
 -- Sub-domain mounted into the root domain's SLOT_FLEE_OVERRIDE slot.
 --
@@ -18,8 +18,8 @@
 -- =============================================================================
 
 local htn       = require("sb_htn.interop")
-local operators = require("CAIRN.operators")
-local config    = require("CAIRN.config").config
+local operators = require("VAIN.operators")
+local config    = require("VAIN.config").config
 
 ---@param ContextClass table The CairnContext class
 ---@return table  -- sb_htn Domain (untyped external library)
@@ -40,6 +40,16 @@ local function build(ContextClass)
           :Condition("Has ranged weapon", function(ctx) return ctx.hasRangedWeapon end)
           :Condition("Detected & LoS",    function(ctx) return ctx.hasLineOfSight end)
           :Action("Keep shooting"):Do(operators.keepShootingRanged):End()
+        :End()
+
+        -- 1a.5: biped with monster ranged spells but no bow → fire projectile attack.
+        -- Without this, dremoras / golden saints / etc. would fall into the "wait for
+        -- stone" delay loop whose counter never increments when rangedSpells is set,
+        -- leaving them stuck in a "wait stone" state instead of closing to melee.
+        :Sequence("Biped monster ranged")
+          :Condition("Has ranged spells", function(ctx) return ctx.rangedSpells ~= nil end)
+          :Condition("Detected & LoS",    function(ctx) return ctx.hasLineOfSight end)
+          :Action("Fire monster ranged"):Do(operators.keepShootingRanged):End()
         :End()
 
         -- 1b: biped on lower ground → MULTI-STEP stone throw

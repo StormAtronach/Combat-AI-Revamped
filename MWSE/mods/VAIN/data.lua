@@ -1,5 +1,5 @@
 -- =============================================================================
--- CAIRN.data
+-- VAIN.data
 -- Static lookup tables (monster -> spell list, spell definitions) and the
 -- runtime registry of created tes3 objects (stone weapon, projectile alchemy).
 --

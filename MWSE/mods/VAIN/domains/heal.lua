@@ -1,5 +1,5 @@
 -- =============================================================================
--- CAIRN.domains.heal
+-- VAIN.domains.heal
 --
 -- Sub-domain mounted into the root domain's SLOT_HEAL slot.
 --
@@ -20,8 +20,8 @@
 -- =============================================================================
 
 local htn       = require("sb_htn.interop")
-local operators = require("CAIRN.operators")
-local config    = require("CAIRN.config").config
+local operators = require("VAIN.operators")
+local config    = require("VAIN.config").config
 
 ---@param ContextClass table
 ---@return table  -- sb_htn Domain (untyped external library)

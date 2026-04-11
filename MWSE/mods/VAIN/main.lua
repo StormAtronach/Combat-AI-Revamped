@@ -1,5 +1,5 @@
 -- =============================================================================
--- CAIRN (Combat AI: Refined & Nuanced)
+-- VAIN (Vastly Augmented Intelligence for NPCs)
 --
 -- Entry point. Loads all submodules, registers MWSE events, builds the root
 -- domain plus three sub-domains, and mounts them into slots based on the
@@ -15,38 +15,40 @@
 --   data.lua               static spell tables, runtime spell registry
 --   helpers.lua            equipStone, fireRangedSpell, dbg
 --   runtime.lua            shared player/registry container
---   context.lua            CairnContext class
+--   context.lua            VainContext class
 --   operators.lua          all primitive task operators
---   stealth.lua            detectSneak handler (stays procedural)
---   domains/root.lua       root selector with 3 slots + frozen + idle tidy
+--   domains/root.lua             root selector with 6 slots + frozen + idle tidy
+--   domains/heal.lua             SLOT_HEAL
 --   domains/flee_override.lua    SLOT_FLEE_OVERRIDE
 --   domains/search_reengage.lua  SLOT_SEARCH_REENGAGE
 --   domains/sessionless.lua      SLOT_SESSIONLESS
---   main.lua               (this file)
+--   domains/ranged_stance.lua    SLOT_RANGED_STANCE
+--   domains/archer_stance.lua    SLOT_ARCHER_STANCE
+--   main.lua                     (this file)
 -- =============================================================================
 
 local htn          = require("sb_htn.interop")
 local Planner      = htn.Planners.Planner
 
-local cfg            = require("CAIRN.config")
+local cfg            = require("VAIN.config")
 local config         = cfg.config
-local data           = require("CAIRN.data")
-local helpers        = require("CAIRN.helpers")
-local runtime        = require("CAIRN.runtime")
-local CairnContext = require("CAIRN.context")
-local stealth        = require("CAIRN.stealth")
-local reactionRules  = require("CAIRN.reaction_rules")
-local scoringRules   = require("CAIRN.spell_scoring_rules")
+local data           = require("VAIN.data")
+local helpers        = require("VAIN.helpers")
+local runtime        = require("VAIN.runtime")
+local VainContext    = require("VAIN.context")
+local reactionRules  = require("VAIN.reaction_rules")
+local scoringRules   = require("VAIN.spell_scoring_rules")
 
 -- Sub-domain factories
-local buildRoot           = require("CAIRN.domains.root")
-local buildHeal           = require("CAIRN.domains.heal")
-local buildFleeOverride   = require("CAIRN.domains.flee_override")
-local buildSearchReengage = require("CAIRN.domains.search_reengage")
-local buildSessionless    = require("CAIRN.domains.sessionless")
-local buildRangedStance   = require("CAIRN.domains.ranged_stance")
+local buildRoot           = require("VAIN.domains.root")
+local buildHeal           = require("VAIN.domains.heal")
+local buildFleeOverride   = require("VAIN.domains.flee_override")
+local buildSearchReengage = require("VAIN.domains.search_reengage")
+local buildSessionless    = require("VAIN.domains.sessionless")
+local buildRangedStance   = require("VAIN.domains.ranged_stance")
+local buildArcherStance   = require("VAIN.domains.archer_stance")
 
-local log = mwse.Logger.new{ modName = "CAIRN", moduleName = "main", level = config.logLevel }
+local log = mwse.Logger.new{ modName = "VAIN", moduleName = "main", level = config.logLevel }
 
 -- =============================================================================
 -- AI STATE TABLES
@@ -143,9 +145,16 @@ local function reconfigureSlots()
         rootDomain:ClearSlot(cfg.SLOT_RANGED_STANCE) ---@diagnostic disable-line: undefined-field
     end
 
-    mwse.log("[CAIRN] Slots reconfigured: heal=%s flee=%s search=%s sessionless=%s smartMages=%s",
+    if config.archerStance then
+        mountSlot(cfg.SLOT_ARCHER_STANCE, subDomains[cfg.SLOT_ARCHER_STANCE])
+    else
+        rootDomain:ClearSlot(cfg.SLOT_ARCHER_STANCE) ---@diagnostic disable-line: undefined-field
+    end
+
+    mwse.log("[VAIN] Slots reconfigured: heal=%s flee=%s search=%s sessionless=%s smartMages=%s archerStance=%s",
         tostring(config.healPotion), tostring(config.fleeOverride),
-        tostring(config.searchReengage), tostring(config.sessionless), tostring(config.smartMages))
+        tostring(config.searchReengage), tostring(config.sessionless), tostring(config.smartMages),
+        tostring(config.archerStance))
 end
 
 -- =============================================================================
@@ -222,10 +231,18 @@ local function onCombatStarted(e)
     if not mobile.combatSession then return end
 
     local actorObj   = mobile.object
+
+    if config.excludeScriptedCreatures
+       and mobile.actorType == tes3.actorType.creature
+       and actorObj.script then
+        log:debug("[combatStarted] %s: skipped (scripted creature)", actorObj.name)
+        return
+    end
+
     local attackType = (mobile.actorType == 1 or actorObj.biped) and 1
                     or (not actorObj.usesEquipment and 3)
 
-    local ctx = CairnContext:new() ---@diagnostic disable-line: undefined-field
+    local ctx = VainContext:new() ---@diagnostic disable-line: undefined-field
     ctx.ref          = ref
     ctx.mobile       = mobile
     ctx.actionData   = mobile.actionData
@@ -344,10 +361,8 @@ end
 event.register("determinedAction", onDeterminedAction)
 
 -- =============================================================================
--- EVENTS: detectSneak, mobileDeactivated
+-- EVENT: mobileDeactivated
 -- =============================================================================
-
-event.register("detectSneak", stealth.onDetectSneak)
 
 event.register("mobileDeactivated", function(e)
     runtime.activeEnemies[e.reference] = nil
@@ -372,14 +387,14 @@ end)
 -- =============================================================================
 
 event.register("modConfigReady", function()
-    local template = mwse.mcm.createTemplate("CAIRN")
+    local template = mwse.mcm.createTemplate("VAIN")
     template:register()
 
     -- Custom onClose: save config AND re-mount slots based on new toggle values.
     -- We don't use template:saveOnClose() because it overwrites onClose entirely;
     -- we want both behaviors so we set onClose ourselves.
     template.onClose = function()
-        mwse.saveConfig("CAIRN", config)
+        mwse.saveConfig("VAIN", config)
         reconfigureSlots()
     end
 
@@ -392,6 +407,10 @@ event.register("modConfigReady", function()
                "Changes take effect on the next planner tick — no save/reload required."
     }
 
+    combatPage:createYesNoButton {
+        label    = "Exclude scripted creatures (recommended)",
+        variable = makeVar { id = "excludeScriptedCreatures", table = config },
+    }
     combatPage:createYesNoButton {
         label    = "Mount: Drink healing potion when low health",
         variable = makeVar { id = "healPotion", table = config },
@@ -416,6 +435,15 @@ event.register("modConfigReady", function()
         label    = "Smart Mages: ranged stance, empower de-spam, magicka fallback",
         variable = makeVar { id = "smartMages", table = config },
     }
+    combatPage:createYesNoButton {
+        label    = "Archer stance: maintain engagement distance for ranged weapon users",
+        variable = makeVar { id = "archerStance", table = config },
+    }
+    combatPage:createSlider {
+        label    = "Archer engagement distance",
+        min = 100, max = 1500, step = 50, jump = 100,
+        variable = makeVar { id = "archerEngagementDistance", table = config },
+    }
 
     combatPage:createYesNoButton {
         label    = "More frequent enemy attacks",
@@ -439,18 +467,6 @@ event.register("modConfigReady", function()
         variable = makeVar { id = "gmst", table = config },
     }
 
-    -- ---------- Stealth page ----------
-    local stealthPage = template:createSideBarPage{ label = "Stealth" }
-    stealthPage:createYesNoButton {
-        label    = "Enable advanced stealth module",
-        variable = makeVar { id = "stels", table = config },
-    }
-    stealthPage:createSlider {
-        label    = "Stealth difficulty",
-        min = 100, max = 400, step = 10, jump = 50,
-        variable = makeVar { id = "vis", table = config },
-    }
-
     -- ---------- Debug page ----------
     local debugPage = template:createSideBarPage{ label = "Debug" }
     debugPage.sidebar:createInfo{
@@ -461,16 +477,12 @@ event.register("modConfigReady", function()
                "TRACE: maximum verbosity."
     }
     debugPage:createLogLevelOptions{
-        logger   = "CAIRN",
+        logger   = "VAIN",
         variable = makeVar { id = "logLevel", table = config },
     }
     debugPage:createYesNoButton {
         label    = "Show combat debug messages (on-screen)",
         variable = makeVar { id = "m4", table = config },
-    }
-    debugPage:createYesNoButton {
-        label    = "Show stealth debug messages (on-screen)",
-        variable = makeVar { id = "m11", table = config },
     }
     debugPage:createYesNoButton {
         label    = "Show HTN plan debug (on-screen)",
@@ -539,17 +551,18 @@ event.register("initialized", function()
 
     -- Build the root domain (with empty slots) and the three sub-domains.
     -- Each is built exactly once and then reused across every enemy and tick.
-    rootDomain    = buildRoot(CairnContext)
+    rootDomain    = buildRoot(VainContext)
     sharedPlanner = Planner:new() ---@diagnostic disable-line: undefined-field
 
-    subDomains[cfg.SLOT_HEAL]            = buildHeal(CairnContext)
-    subDomains[cfg.SLOT_FLEE_OVERRIDE]   = buildFleeOverride(CairnContext)
-    subDomains[cfg.SLOT_SEARCH_REENGAGE] = buildSearchReengage(CairnContext)
-    subDomains[cfg.SLOT_SESSIONLESS]     = buildSessionless(CairnContext)
-    subDomains[cfg.SLOT_RANGED_STANCE]   = buildRangedStance(CairnContext)
+    subDomains[cfg.SLOT_HEAL]            = buildHeal(VainContext)
+    subDomains[cfg.SLOT_FLEE_OVERRIDE]   = buildFleeOverride(VainContext)
+    subDomains[cfg.SLOT_SEARCH_REENGAGE] = buildSearchReengage(VainContext)
+    subDomains[cfg.SLOT_SESSIONLESS]     = buildSessionless(VainContext)
+    subDomains[cfg.SLOT_RANGED_STANCE]   = buildRangedStance(VainContext)
+    subDomains[cfg.SLOT_ARCHER_STANCE]   = buildArcherStance(VainContext)
 
     reconfigureSlots()
     helpers.setScoringRules(scoringRules)
 
-    mwse.log("[CAIRN] Initialized. Root domain + 5 sub-domains built.")
+    mwse.log("[VAIN] Initialized. Root domain + 6 sub-domains built.")
 end)

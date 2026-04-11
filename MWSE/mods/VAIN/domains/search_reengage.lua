@@ -1,5 +1,5 @@
 -- =============================================================================
--- CAIRN.domains.search_reengage
+-- VAIN.domains.search_reengage
 --
 -- Sub-domain mounted into the root domain's SLOT_SEARCH_REENGAGE slot.
 --
@@ -16,7 +16,7 @@
 -- =============================================================================
 
 local htn       = require("sb_htn.interop")
-local operators = require("CAIRN.operators")
+local operators = require("VAIN.operators")
 
 ---@param ContextClass table
 ---@return table  -- sb_htn Domain (untyped external library)

@@ -1,5 +1,5 @@
 -- =============================================================================
--- CAIRN.spell_scoring_rules
+-- VAIN.spell_scoring_rules
 -- Multiplicative scoring rules for helpers.selectOffensiveSpell.
 --
 -- Each rule has: name, weight, score(entry, ctx) → [0,1]

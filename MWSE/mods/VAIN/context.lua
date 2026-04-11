@@ -1,5 +1,5 @@
 -- =============================================================================
--- CAIRN.context
+-- VAIN.context
 -- Per-enemy HTN context. Subclasses BaseContext from sb_htn.
 --
 -- The context holds:
@@ -19,10 +19,10 @@ local DefaultFactory   = htn.Factory.DefaultFactory
 local DefaultPlannerSt = htn.Planners.DefaultPlannerState
 
 ---@diagnostic disable-next-line: undefined-doc-class
----@class CairnContext : BaseContext
-local CairnContext = BaseContext:subclass("CairnContext")
+---@class VainContext : BaseContext
+local VainContext = BaseContext:subclass("VainContext")
 
-function CairnContext:initialize()
+function VainContext:initialize()
     BaseContext.initialize(self)
 
     -- Per-enemy persistent state
@@ -94,7 +94,7 @@ end
 ---@param player tes3reference
 ---@param playerPos tes3vector3
 ---@return boolean ok
-function CairnContext:Refresh(player, playerPos)
+function VainContext:Refresh(player, playerPos)
     local m = self.mobile
     if not (m and m.reference) then return false end
 
@@ -137,4 +137,4 @@ function CairnContext:Refresh(player, playerPos)
     return true
 end
 
-return CairnContext
+return VainContext

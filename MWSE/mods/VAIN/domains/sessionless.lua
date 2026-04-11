@@ -1,5 +1,5 @@
 -- =============================================================================
--- CAIRN.domains.sessionless
+-- VAIN.domains.sessionless
 --
 -- Sub-domain mounted into the root domain's SLOT_SESSIONLESS slot.
 --
@@ -13,7 +13,7 @@
 -- =============================================================================
 
 local htn       = require("sb_htn.interop")
-local operators = require("CAIRN.operators")
+local operators = require("VAIN.operators")
 
 ---@param ContextClass table
 ---@return table  -- sb_htn Domain (untyped external library)

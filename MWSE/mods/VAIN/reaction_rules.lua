@@ -1,5 +1,5 @@
 -- =============================================================================
--- CAIRN.reaction_rules
+-- VAIN.reaction_rules
 -- =============================================================================
 --
 -- PURPOSE
@@ -74,11 +74,11 @@
 --    at the bottom of the file.
 -- =============================================================================
 
-local config  = require("CAIRN.config").config
-local helpers = require("CAIRN.helpers")
-local ah      = require("CAIRN.action_helpers")
+local config  = require("VAIN.config").config
+local helpers = require("VAIN.helpers")
+local ah      = require("VAIN.action_helpers")
 
-local log = mwse.Logger.new{ modName = "CAIRN", moduleName = "reaction_rules", level = config.logLevel }
+local log = mwse.Logger.new{ modName = "VAIN", moduleName = "reaction_rules", level = config.logLevel }
 
 -- ============================================================
 -- Shared helpers
@@ -105,7 +105,7 @@ local fleeSuppressRule = {
     end,
     apply = function(e, ctx)
         forceMelee(e, ctx)
-        if config.m4 then tes3.messageBox("CAIRN: flee suppressed → melee  %s", ctx.actorObj.name) end
+        if config.m4 then tes3.messageBox("VAIN: flee suppressed → melee  %s", ctx.actorObj.name) end
         log:debug("[determinedAction] %s: flee-suppress → melee", ctx.actorObj.name)
     end,
 }
